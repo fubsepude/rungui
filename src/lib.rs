@@ -119,6 +119,13 @@ impl App {
     pub fn post(f: impl FnOnce() + Send + 'static) {
         core::post(f)
     }
+    /// Set the handler the user's Quit command asks before quitting (the Quit item of the
+    /// application menu, Cmd+Q on macOS). Return `true` to quit, `false` to keep running. This
+    /// is not called by [`App::quit`], which always quits. Closing a window is handled by
+    /// [`Window::on_close`].
+    pub fn set_quit_request(f: impl FnMut() -> bool + 'static) {
+        core::set_quit_request(f)
+    }
     /// Default `true`.
     pub fn set_quit_on_last_close(v: bool) {
         core::set_quit_on_last_close(v)

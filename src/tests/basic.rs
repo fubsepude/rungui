@@ -390,6 +390,19 @@ fn window_close_veto_and_quit() {
 }
 
 #[test]
+fn quit_request_can_veto_and_is_kept() {
+    init();
+    assert!(core::quit_allowed(), "no request means quitting is allowed");
+    let allow = Rc::new(Cell::new(false));
+    let a = allow.clone();
+    App::set_quit_request(move || a.get());
+    assert!(!core::quit_allowed());
+    allow.set(true);
+    assert!(core::quit_allowed());
+    assert!(core::quit_allowed(), "the request stays set after it has run");
+}
+
+#[test]
 fn post_from_other_thread_runs_on_main() {
     init();
     let win = Window::new("w");

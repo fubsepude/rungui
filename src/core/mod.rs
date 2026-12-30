@@ -53,6 +53,8 @@ pub struct Registry {
     radio_groups: HashMap<u32, Vec<WidgetId>>,
     next_group: u32,
     pub quit_on_last_close: bool,
+    /// Asked before the user quits from the application menu. Returns false to keep running.
+    pub quit_request: Option<Box<dyn FnMut() -> bool>>,
     /// Windows inside `run_modal` right now.
     pub modal: Vec<WidgetId>,
 }
@@ -206,6 +208,7 @@ pub fn init(app_name: &str) -> Result<()> {
                 radio_groups: HashMap::new(),
                 next_group: 1,
                 quit_on_last_close: true,
+                quit_request: None,
                 modal: vec![],
             });
             true
@@ -249,6 +252,27 @@ pub fn set_rtl(v: bool) {
 
 pub fn set_quit_on_last_close(v: bool) {
     with(|r| r.quit_on_last_close = v);
+}
+
+/// Register the handler that decides whether the user may quit from the application menu.
+pub fn set_quit_request(f: impl FnMut() -> bool + 'static) {
+    with(|r| r.quit_request = Some(Box::new(f)));
+}
+
+/// Ask the quit request, if one is set, whether quitting may go ahead. The handler is taken out
+/// while it runs, so it can use the toolkit, and is put back afterwards.
+pub fn quit_allowed() -> bool {
+    let cb = with(|r| r.quit_request.take()).flatten();
+    let mut allow = true;
+    if let Some(mut cb) = cb {
+        guarded(|| allow = cb());
+        with(|r| {
+            if r.quit_request.is_none() {
+                r.quit_request = Some(cb);
+            }
+        });
+    }
+    allow
 }
 
 fn wake_if_scheduled() {
