@@ -9,4 +9,5 @@ pub(crate) mod fuzz_layout;
 mod models;
 mod robust;
 mod splitter;
+mod toolbar;
 mod table_tree;

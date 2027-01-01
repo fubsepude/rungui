@@ -1033,3 +1033,60 @@ pub const EN_CHANGE: u32 = 0x300;
 /// `InitCommonControlsEx` classes: every common control class the backend creates
 /// (list view, tree view, tab, tooltip, trackbar, up-down, progress, standard).
 pub const ICC_ALL_USED: u32 = 0x40FF;
+
+// ---------------------------------------------------------------- toolbars
+
+/// `TBBUTTON`: one item of a toolbar. `bReserved` is 6 bytes on 64-bit Windows, 2 on 32-bit.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TBBUTTON {
+    pub iBitmap: i32,
+    pub idCommand: i32,
+    pub fsState: u8,
+    pub fsStyle: u8,
+    #[cfg(target_pointer_width = "64")]
+    pub bReserved: [u8; 6],
+    #[cfg(target_pointer_width = "32")]
+    pub bReserved: [u8; 2],
+    pub dwData: usize,
+    pub iString: isize,
+}
+
+/// `TBBUTTONINFOW`: the changed fields of a toolbar item (selected by `dwMask`).
+#[repr(C)]
+pub struct TBBUTTONINFOW {
+    pub cbSize: u32,
+    pub dwMask: u32,
+    pub idCommand: i32,
+    pub iImage: i32,
+    pub fsState: u8,
+    pub fsStyle: u8,
+    pub cx: u16,
+    pub pszText: *mut u16,
+    pub cchText: i32,
+}
+
+pub const CCS_TOP: u32 = 0x0001;
+pub const CCS_NORESIZE: u32 = 0x0004;
+pub const CCS_NODIVIDER: u32 = 0x0040;
+pub const TBSTYLE_TOOLTIPS: u32 = 0x0100;
+pub const TBSTYLE_FLAT: u32 = 0x0800;
+pub const TBSTYLE_LIST: u32 = 0x1000;
+pub const TBSTYLE_BUTTON: u8 = 0x0000;
+pub const TBSTYLE_CHECK: u8 = 0x0002;
+pub const TBSTYLE_AUTOSIZE: u8 = 0x0010;
+pub const TBSTATE_CHECKED: u8 = 0x01;
+pub const TBSTATE_ENABLED: u8 = 0x04;
+pub const TBIF_TEXT: u32 = 0x0002;
+pub const I_IMAGENONE: i32 = -2;
+pub const TB_ENABLEBUTTON: u32 = 0x0401;
+pub const TB_CHECKBUTTON: u32 = 0x0402;
+pub const TB_HIDEBUTTON: u32 = 0x0404;
+pub const TB_ISBUTTONCHECKED: u32 = 0x040A;
+pub const TB_BUTTONSTRUCTSIZE: u32 = 0x041E;
+pub const TB_DELETEBUTTON: u32 = 0x0416;
+pub const TB_COMMANDTOINDEX: u32 = 0x0419;
+pub const TB_AUTOSIZE: u32 = 0x0421;
+pub const TB_SETBUTTONINFOW: u32 = 0x0440;
+pub const TB_ADDBUTTONSW: u32 = 0x0444;
+pub const TB_GETMAXSIZE: u32 = 0x0453;

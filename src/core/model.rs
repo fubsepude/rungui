@@ -526,7 +526,7 @@ impl NodeData {
                 on_close: None,
             })),
             Kind::Tabs => NodeData::Tabs(None),
-            Kind::CheckBox | Kind::RadioButton => NodeData::Check(CheckData {
+            Kind::CheckBox | Kind::RadioButton | Kind::ToolCheck => NodeData::Check(CheckData {
                 checked: false,
                 group: 0,
             }),

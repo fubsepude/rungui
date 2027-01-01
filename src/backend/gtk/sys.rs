@@ -595,6 +595,16 @@ unsafe extern "C" {
     pub fn gtk_separator_menu_item_new() -> P;
     pub fn gtk_menu_shell_append(s: P, w: P);
 
+    // ---- toolbars
+    pub fn gtk_toolbar_new() -> P;
+    pub fn gtk_toolbar_set_style(t: P, style: c_int);
+    pub fn gtk_toolbar_insert(t: P, item: P, pos: c_int);
+    pub fn gtk_tool_button_new(icon: P, label: *const c_char) -> P;
+    pub fn gtk_tool_button_set_label(b: P, label: *const c_char);
+    pub fn gtk_toggle_tool_button_new() -> P;
+    pub fn gtk_toggle_tool_button_set_active(b: P, active: c_int);
+    pub fn gtk_toggle_tool_button_get_active(b: P) -> c_int;
+
     // ---- dialogs
     pub fn gtk_message_dialog_new(
         parent: P,

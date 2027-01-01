@@ -56,6 +56,12 @@ handle! {
     /// Flexible empty space (expand = 1 by default).
     Spacer,
     MenuBar, Menu, MenuItem, CheckMenuItem, MenuSeparator,
+    /// Toolbar: a row of [`ToolButton`] and [`ToolCheck`] items (see the toolbar methods).
+    ToolBar,
+    /// Push button of a [`ToolBar`].
+    ToolButton,
+    /// Toggle button of a [`ToolBar`].
+    ToolCheck,
     /// Multi-column table of strings (see [`Table`] methods).
     Table,
     /// Hierarchical tree of text nodes (see [`Tree`] methods).
@@ -120,6 +126,7 @@ mod dialogs;
 mod display;
 mod items;
 mod menus;
+mod toolbar;
 mod numeric;
 mod rich_text;
 mod splitter;

@@ -49,6 +49,9 @@ const WM_TREEEXP: u32 = WM_APP + 3;
 
 /// Range of the WM_COMMAND ids handed to menu items (below it are control ids, above system ones).
 const CMD_FIRST: u16 = 1000;
+/// Height of a toolbar and the margin before its first item, in logical pixels.
+const TOOLBAR_HEIGHT: i32 = 32;
+const TOOLBAR_MARGIN: i32 = 8;
 const CMD_LAST: u16 = 0xEFFF;
 /// Resolution of a progress bar (the core's 0.0..=1.0 maps to 0..PROGRESS_STEPS).
 const PROGRESS_STEPS: i32 = 1000;
@@ -1012,6 +1015,11 @@ fn ctl_spec(kind: Kind) -> Option<(&'static str, u32, u32)> {
         ProgressBar => ("msctls_progress32", 0, 0),
         SpinBox => ("EDIT", tab | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE),
         Image => ("STATIC", SS_OWNERDRAW, 0),
+        ToolBar => (
+            "ToolbarWindow32",
+            tab | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NORESIZE | CCS_TOP,
+            0,
+        ),
         Table => (
             "SysListView32",
             tab | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
@@ -1098,6 +1106,9 @@ fn create_impl(id: WidgetId, kind: Kind, parent: Option<WidgetId>) -> Result<()>
     if kind == Kind::RichText {
         return create_rich_text_window(id, inst, p, phwnd, pwin);
     }
+    if matches!(kind, Kind::ToolButton | Kind::ToolCheck) {
+        return create_tool_item(id, kind, p, pwin);
+    }
     create_control(id, kind, inst, p, phwnd, pwin)
 }
 
@@ -1164,6 +1175,15 @@ fn destroy_impl(id: WidgetId) {
                 }
                 if on_menu_bar(w.kind, w.parent) {
                     menu_changed(w.win);
+                }
+            }
+            Kind::ToolButton | Kind::ToolCheck => {
+                if let Some(bar) = w.parent.and_then(|p| get(p, |x| x.hwnd)) {
+                    let index = send(bar, TB_COMMANDTOINDEX, w.cmd as usize, 0);
+                    if index >= 0 {
+                        send(bar, TB_DELETEBUTTON, index as usize, 0);
+                        send(bar, TB_AUTOSIZE, 0, 0);
+                    }
                 }
             }
             _ => {
@@ -1611,6 +1631,12 @@ fn preferred_impl(id: WidgetId) -> Option<Size> {
             let (w, h) = measure(dpi, &text);
             (w + px(LABEL_PAD_W, dpi), h)
         }
+        Kind::ToolBar => {
+            let hwnd = get(id, |x| x.hwnd).unwrap_or(0);
+            let mut size = SIZE { cx: 0, cy: 0 };
+            send(hwnd, TB_GETMAXSIZE, 0, &mut size as *mut SIZE as isize);
+            (size.cx + px(TOOLBAR_MARGIN, dpi), px(TOOLBAR_HEIGHT, dpi))
+        }
         Kind::Button => {
             let (w, _) = measure(dpi, &esc_text(&text));
             (
@@ -1834,6 +1860,9 @@ fn set_impl(id: WidgetId, prop: &Prop) {
     let Some((kind, h, aux, win)) = get(id, |w| (w.kind, w.hwnd, w.aux, w.win)) else {
         return;
     };
+    if matches!(kind, Kind::ToolButton | Kind::ToolCheck) {
+        return set_tool_item(id, prop);
+    }
     let dpi = dpi_of(id);
     let tg = Target {
         id,
@@ -2381,6 +2410,12 @@ fn clamp_range(v: f64, range: (f64, f64, f64)) -> f64 {
 
 fn on_command(w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let code = hiword(w);
+    if is_tool_cmd(loword(w) as u16) {
+        if !muted() {
+            fire_menu_cmd(loword(w) as u16);
+        }
+        return Some(0);
+    }
     if l != 0 {
         if muted() {
             return Some(0);
@@ -2469,6 +2504,124 @@ fn fire_menu_cmd(cmd: u16) {
             emit(mid, Event::Toggled(on));
         }
         Kind::MenuItem => emit(mid, Event::Click),
+        Kind::ToolButton => emit(mid, Event::Click),
+        Kind::ToolCheck => {
+            let on = item_bar(mid)
+                .is_some_and(|(cmd, bar)| send(bar, TB_ISBUTTONCHECKED, cmd as usize, 0) != 0);
+            with_w(mid, |w| w.checked = on);
+            emit(mid, Event::Toggled(on));
+        }
+        _ => {}
+    }
+}
+
+/// Whether command id `cmd` belongs to a toolbar item.
+fn is_tool_cmd(cmd: u16) -> bool {
+    st(|s| {
+        s.by_cmd
+            .get(&cmd)
+            .and_then(|id| s.widgets.get(id))
+            .is_some_and(|w| matches!(w.kind, Kind::ToolButton | Kind::ToolCheck))
+    })
+    .unwrap_or(false)
+}
+
+/// The toolbar window and command id of toolbar item `id`.
+fn item_bar(id: WidgetId) -> Option<(u16, HWND)> {
+    let (cmd, parent) = get(id, |w| (w.cmd, w.parent))?;
+    let bar = get(parent?, |w| w.hwnd)?;
+    Some((cmd, bar))
+}
+
+/// A command id for a toolbar item, unused by every other item or menu command.
+fn alloc_cmd(id: WidgetId) -> Result<u16> {
+    st(|s| {
+        for _ in CMD_FIRST..=CMD_LAST {
+            let c = s.next_cmd;
+            s.next_cmd = if c >= CMD_LAST { CMD_FIRST } else { c + 1 };
+            if let std::collections::hash_map::Entry::Vacant(e) = s.by_cmd.entry(c) {
+                e.insert(id);
+                return Some(c);
+            }
+        }
+        None
+    })
+    .flatten()
+    .ok_or(Error::LimitExceeded)
+}
+
+/// Add a push or toggle item to toolbar `p`. Items have no window of their own: the toolbar
+/// draws them and addresses them by command id.
+fn create_tool_item(id: WidgetId, kind: Kind, p: WidgetId, pwin: WidgetId) -> Result<()> {
+    let bar = get(p, |w| (w.kind == Kind::ToolBar).then_some(w.hwnd))
+        .flatten()
+        .ok_or(Error::InvalidHandle)?;
+    let cmd = alloc_cmd(id)?;
+    let check = if kind == Kind::ToolCheck {
+        TBSTYLE_CHECK
+    } else {
+        0
+    };
+    let style = TBSTYLE_BUTTON | TBSTYLE_AUTOSIZE | check;
+    let button = TBBUTTON {
+        iBitmap: I_IMAGENONE,
+        idCommand: cmd as i32,
+        fsState: TBSTATE_ENABLED,
+        fsStyle: style,
+        bReserved: Default::default(),
+        dwData: 0,
+        iString: -1,
+    };
+    if send(bar, TB_ADDBUTTONSW, 1, &button as *const TBBUTTON as isize) == 0 {
+        st(|s| s.by_cmd.remove(&cmd));
+        return Err(last_err("TB_ADDBUTTONS"));
+    }
+    let mut w = W::new(kind, pwin, Some(p));
+    w.cmd = cmd;
+    st(|s| {
+        s.widgets.insert(id, w);
+    });
+    Ok(())
+}
+
+/// Apply a property to a toolbar item, through its toolbar.
+fn set_tool_item(id: WidgetId, prop: &Prop) {
+    let Some((cmd, bar)) = item_bar(id) else {
+        return;
+    };
+    match prop {
+        Prop::Text(t) => {
+            let mut text = wide(t);
+            let info = TBBUTTONINFOW {
+                cbSize: std::mem::size_of::<TBBUTTONINFOW>() as u32,
+                dwMask: TBIF_TEXT,
+                idCommand: cmd as i32,
+                iImage: 0,
+                fsState: 0,
+                fsStyle: 0,
+                cx: 0,
+                pszText: text.as_mut_ptr(),
+                cchText: 0,
+            };
+            send(
+                bar,
+                TB_SETBUTTONINFOW,
+                cmd as usize,
+                &info as *const TBBUTTONINFOW as isize,
+            );
+            send(bar, TB_AUTOSIZE, 0, 0);
+        }
+        Prop::Enabled(e) => {
+            send(bar, TB_ENABLEBUTTON, cmd as usize, *e as isize);
+        }
+        Prop::Visible(v) => {
+            send(bar, TB_HIDEBUTTON, cmd as usize, (!*v) as isize);
+            send(bar, TB_AUTOSIZE, 0, 0);
+        }
+        Prop::Checked(c) => {
+            with_w(id, |w| w.checked = *c);
+            send(bar, TB_CHECKBUTTON, cmd as usize, *c as isize);
+        }
         _ => {}
     }
 }
@@ -5176,6 +5329,9 @@ fn create_control(
         }
         Kind::Tree => {
             send(h, TVM_SETEXTENDEDSTYLE, 0, TVS_EX_DOUBLEBUFFER as isize);
+        }
+        Kind::ToolBar => {
+            send(h, TB_BUTTONSTRUCTSIZE, std::mem::size_of::<TBBUTTON>(), 0);
         }
         Kind::SpinBox => {
             let u = create_window_raw(0, "msctls_updown32", WS_CHILD | WS_VISIBLE, phwnd, inst);

@@ -50,7 +50,7 @@ cargo doc --open                      # tutorial + API
 
 Containers: `VBox`, `HBox`, `Grid`, `GroupBox`, `Tabs`/`Page`, `Splitter`.
 
-Widgets: `Label`, `Button`, `CheckBox`, `RadioButton`, `TextInput`, `TextArea`, `RichText`, `ComboBox`, `ListBox`, `Slider`, `SpinBox`, `ProgressBar`, `Image`, `Canvas`, `Table` (dense or virtualized via `set_data_source`), `Tree` (dense or lazy virtualized via `set_data_source`), `Calendar`, `Menu`, `MenuBar`, `MenuItem`, `PopupMenu`, `message_box`, `FileDialog`, `Prompt`/`prompt`, modal windows (`Window::run_modal`), `Timer`. `ListBox` and `Table` can be multi-select.
+Widgets: `Label`, `Button`, `CheckBox`, `RadioButton`, `TextInput`, `TextArea`, `RichText`, `ComboBox`, `ListBox`, `Slider`, `SpinBox`, `ProgressBar`, `Image`, `Canvas`, `Table` (dense or virtualized via `set_data_source`), `Tree` (dense or lazy virtualized via `set_data_source`), `Calendar`, `Menu`, `MenuBar`, `MenuItem`, `PopupMenu`, `ToolBar` (with `ToolButton` and `ToolCheck` items), `message_box`, `FileDialog`, `Prompt`/`prompt`, modal windows (`Window::run_modal`), `Timer`. `ListBox` and `Table` can be multi-select.
 
 ## Example screenshots
 

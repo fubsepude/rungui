@@ -167,6 +167,13 @@ pub enum Kind {
     /// Drag handle between the two panes of a [`crate::Splitter`] (see "Splitters" in the module
     /// docs). Created by the core, never by the app. Optional: `create` may return `Unsupported`.
     Sash,
+    /// Toolbar: a row of [`Kind::ToolButton`] and [`Kind::ToolCheck`] items, laid out as one widget.
+    /// The items are not positioned by the core: the backend lays them out inside the toolbar.
+    ToolBar,
+    /// Push item of a `ToolBar` (GtkToolButton / TBSTYLE_BUTTON / NSButton inside the toolbar).
+    ToolButton,
+    /// Toggle item of a `ToolBar` (GtkToggleToolButton / TBSTYLE_CHECK / NSButton with push-on-push-off).
+    ToolCheck,
     // ---- virtual (core only) ----
     /// Horizontal stack.
     HBox,
@@ -198,6 +205,8 @@ impl Kind {
                 | Kind::CheckMenuItem
                 | Kind::MenuSeparator
                 | Kind::PopupMenu
+                | Kind::ToolButton
+                | Kind::ToolCheck
         )
     }
     /// Can hold layout children (stacks, grids, window, page, group box).
@@ -358,10 +367,12 @@ impl Prop<'_> {
                             | MenuItem
                             | CheckMenuItem
                             | Menu
+                            | ToolButton
+                            | ToolCheck
                     )
             }
             Prop::Placeholder(_) => matches!(kind, TextInput | PasswordInput),
-            Prop::Checked(_) => matches!(kind, CheckBox | RadioButton | CheckMenuItem),
+            Prop::Checked(_) => matches!(kind, CheckBox | RadioButton | CheckMenuItem | ToolCheck),
             Prop::Value(_) | Prop::Range { .. } => range,
             Prop::Items(_) => matches!(kind, ComboBox | ListBox),
             Prop::Selected(_) => matches!(kind, ComboBox | ListBox | Tabs | Table),

@@ -343,6 +343,17 @@ impl Backend for Mock {
                 Some(Kind::Slider) => Size::new(150, 24),
                 Some(Kind::ProgressBar) => Size::new(150, 16),
                 Some(Kind::SpinBox) => Size::new(80, 24),
+                Some(Kind::ToolBar) => {
+                    let width: i32 = s
+                        .widgets
+                        .values()
+                        .filter(|c| c.parent == Some(id))
+                        .filter(|c| matches!(c.kind, Some(Kind::ToolButton | Kind::ToolCheck)))
+                        .map(|c| 8 * c.text.chars().count() as i32 + 24)
+                        .sum();
+                    Size::new(width, 32)
+                }
+                Some(Kind::ToolButton | Kind::ToolCheck) => Size::new(tw + 24, 28),
                 Some(Kind::Calendar) => Size::new(220, 180),
                 Some(Kind::Canvas) => Size::new(200, 150),
                 Some(Kind::RichText) => Size::new(260, 140),

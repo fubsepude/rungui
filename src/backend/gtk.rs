@@ -64,6 +64,8 @@ const TREE_COL_TEXT: c_int = 0;
 const TREE_COL_NODE: c_int = 1;
 /// Indeterminate ProgressBar pulse interval (ms).
 const PULSE_MS: c_uint = 100;
+/// `GTK_TOOLBAR_TEXT`: toolbar items show their captions only.
+const TOOLBAR_STYLE_TEXT: c_int = 1;
 /// Maximum queued GTK events drained after a popup menu closes.
 const POPUP_DRAIN_LIMIT: u32 = 20;
 /// Bit packing for table column header click user-data: `(widget_id << 16) | col_index`.
@@ -249,6 +251,10 @@ unsafe extern "C" fn h_toggled(w: P, d: P) {
 }
 unsafe extern "C" fn h_menu_toggled(w: P, d: P) {
     let on = unsafe { gtk_check_menu_item_get_active(w) } != 0;
+    emit(wid(d), Event::Toggled(on));
+}
+unsafe extern "C" fn h_tool_toggled(w: P, d: P) {
+    let on = unsafe { gtk_toggle_tool_button_get_active(w) } != 0;
     emit(wid(d), Event::Toggled(on));
 }
 unsafe extern "C" fn h_entry_changed(w: P, d: P) {
@@ -1729,6 +1735,11 @@ unsafe fn create_inner(
                 build_menu_item(id, kind, pw, &mut w);
                 needs_put = false;
             }
+            Kind::ToolBar => build_tool_bar(&mut w),
+            Kind::ToolButton | Kind::ToolCheck => {
+                build_tool_item(id, kind, pw, &mut w);
+                needs_put = false;
+            }
             _ => return Err(Error::Unsupported),
         }
         if needs_put {
@@ -1822,6 +1833,7 @@ unsafe fn set_text(w: &W, t: &str) {
                 gtk_menu_item_set_use_underline(w.w, 1);
                 gtk_menu_item_set_label(w.w, m.as_ptr())
             }
+            Kind::ToolButton | Kind::ToolCheck => gtk_tool_button_set_label(w.w, c.as_ptr()),
             _ => {}
         }
     }
@@ -1875,6 +1887,7 @@ unsafe fn set_checked(w: &W, c: bool) {
         match w.kind {
             Kind::CheckBox | Kind::RadioButton => gtk_toggle_button_set_active(w.w, c as c_int),
             Kind::CheckMenuItem => gtk_check_menu_item_set_active(w.w, c as c_int),
+            Kind::ToolCheck => gtk_toggle_tool_button_set_active(w.w, c as c_int),
             _ => {}
         }
     }
@@ -2774,6 +2787,34 @@ unsafe fn build_menu_item(id: WidgetId, kind: Kind, pw: Option<W>, w: &mut W) {
             _ => gtk_separator_menu_item_new(),
         };
         gtk_menu_shell_append(pw.map_or(NULL, |p| p.inner), item);
+        gtk_widget_show(item);
+        w.w = item;
+        w.inner = item;
+    }
+}
+
+/// Build the native toolbar of a `ToolBar` into `w`. Its items are added by `build_tool_item`.
+unsafe fn build_tool_bar(w: &mut W) {
+    unsafe {
+        w.w = gtk_toolbar_new();
+        gtk_toolbar_set_style(w.w, TOOLBAR_STYLE_TEXT);
+        w.inner = w.w;
+    }
+}
+
+/// Build a push or toggle item of a toolbar into `w`.
+unsafe fn build_tool_item(id: WidgetId, kind: Kind, pw: Option<W>, w: &mut W) {
+    unsafe {
+        let item = if kind == Kind::ToolCheck {
+            let i = gtk_toggle_tool_button_new();
+            connect(i, b"toggled\0", h_tool_toggled as *const (), id);
+            i
+        } else {
+            let i = gtk_tool_button_new(NULL, std::ptr::null());
+            connect(i, b"clicked\0", h_clicked as *const (), id);
+            i
+        };
+        gtk_toolbar_insert(pw.map_or(NULL, |p| p.inner), item, -1);
         gtk_widget_show(item);
         w.w = item;
         w.inner = item;

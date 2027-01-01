@@ -26,6 +26,7 @@ fn accepts(p: Kind, k: Kind) -> bool {
         }
         Kind::PopupMenu => false,
         Kind::Sash => p == Kind::Splitter,
+        Kind::ToolButton | Kind::ToolCheck => p == Kind::ToolBar,
         _ => k.in_layout() && p.is_layout_container(),
     }
 }

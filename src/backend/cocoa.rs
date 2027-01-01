@@ -256,6 +256,8 @@ struct Entry {
     /// Inner object (NSTextView, NSTableView, spin text field, NSTabViewItem, Menu's NSMenuItem).
     aux: Id,
     aux2: Id,
+    /// The native parent, for toolbar items (they are laid out by their toolbar).
+    owner: Option<WidgetId>,
 }
 
 impl Entry {
@@ -351,6 +353,7 @@ impl Default for Entry {
             cont: NIL,
             aux: NIL,
             aux2: NIL,
+            owner: None,
         }
     }
 }
@@ -448,8 +451,8 @@ extern "C" fn on_action(_t: Id, _c: Sel, sender: Id) {
             return;
         };
         match e.kind {
-            Kind::Button | Kind::MenuItem => core::event(id, Event::Click),
-            Kind::CheckBox | Kind::RadioButton => {
+            Kind::Button | Kind::MenuItem | Kind::ToolButton => core::event(id, Event::Click),
+            Kind::CheckBox | Kind::RadioButton | Kind::ToolCheck => {
                 let on = send!(isize, sender, "state") == 1;
                 core::event(id, Event::Toggled(on));
             }
@@ -1779,6 +1782,7 @@ impl Backend for Cocoa {
         let act = sel!("runguiAction:");
         let mut e = Entry {
             kind,
+            owner: parent,
             ..Default::default()
         };
         let mk = Make {
@@ -1816,6 +1820,9 @@ impl Backend for Cocoa {
             Kind::MenuBar => make_menu_bar(&mk, &mut e)?,
             Kind::Menu => make_menu(&mk, &mut e)?,
             Kind::MenuItem | Kind::CheckMenuItem => make_menu_item(&mk, &mut e)?,
+            Kind::ToolBar => make_tool_bar(&mut e)?,
+            Kind::ToolButton => make_tool_button(&mk, &mut e)?,
+            Kind::ToolCheck => make_tool_check(&mk, &mut e)?,
             Kind::MenuSeparator => make_separator(&mk, &mut e)?,
             _ => return Err(Error::Unsupported),
         }
@@ -1964,7 +1971,10 @@ impl Backend for Cocoa {
             Prop::Tooltip(t) => prop_tooltip(&e, t),
             Prop::Placeholder(t) => prop_placeholder(&e, t),
             Prop::Enabled(en) => set_enabled(id, &e, *en),
-            Prop::Visible(v) => set_visible(id, &e, *v),
+            Prop::Visible(v) => {
+                set_visible(id, &e, *v);
+                relayout_toolbar_of(&e);
+            }
             Prop::Checked(c) => prop_checked(&e, *c),
             Prop::Value(v) => prop_value(&e, *v),
             Prop::Range { min, max, step } => prop_range(id, &e, *min, *max, *step),
@@ -2008,6 +2018,14 @@ impl Backend for Cocoa {
             return Size::default();
         };
         match e.kind {
+            Kind::ToolBar => {
+                let items: i32 = tool_items(id)
+                    .iter()
+                    .map(|item| item_size(item.obj).w + TOOLBAR_GAP)
+                    .sum();
+                Size::new(items + 2 * TOOLBAR_MARGIN, TOOLBAR_HEIGHT)
+            }
+            Kind::ToolButton | Kind::ToolCheck => item_size(e.obj),
             Kind::Label | Kind::CheckBox | Kind::RadioButton | Kind::ComboBox => {
                 let s = cell_size(e.obj);
                 let min_h = if e.kind == Kind::ComboBox { 26 } else { 17 };
@@ -2334,6 +2352,10 @@ fn set_text(id: WidgetId, e: &Entry, t: &str) {
         Kind::Button | Kind::CheckBox | Kind::RadioButton | Kind::GroupBox => {
             vm!(e.obj, "setTitle:", Id: ns(&crate::mnemonic::strip_mnemonic(t)))
         }
+        Kind::ToolButton | Kind::ToolCheck => {
+            vm!(e.obj, "setTitle:", Id: ns(t));
+            relayout_toolbar_of(e);
+        }
         Kind::TextArea => {
             if from_ns(idm!(e.aux, "string")) != t {
                 vm!(e.aux, "setString:", Id: ns(t));
@@ -2502,6 +2524,7 @@ fn set_bounds(e: &Entry, id: WidgetId, r: Rect) {
             }
             vm!(e.obj, "setNeedsDisplay:", u8: 1);
             match k {
+                Kind::ToolBar => layout_toolbar(id, r.h),
                 Kind::SpinBox => {
                     let sw = STEPPER_WIDTH;
                     let (w, h) = (r.w.max(0) as f64, r.h.max(0) as f64);
@@ -2844,6 +2867,84 @@ fn make_check(c: &Make, e: &mut Entry) -> Result<()> {
     Ok(())
 }
 
+/// Height of a toolbar, and the gap and margin around its items, in points.
+const TOOLBAR_HEIGHT: i32 = 32;
+const TOOLBAR_GAP: i32 = 4;
+const TOOLBAR_MARGIN: i32 = 6;
+
+/// `Kind::ToolBar`: a plain view that VoiceOver reports as a toolbar. Its items are placed by
+/// `layout_toolbar`.
+fn make_tool_bar(e: &mut Entry) -> Result<()> {
+    let v = view_new("NSView", rect(0.0, 0.0, 200.0, TOOLBAR_HEIGHT as f64));
+    vm!(v, "setAccessibilityRole:", Id: ns("AXToolbar"));
+    e.obj = v;
+    Ok(())
+}
+
+/// `Kind::ToolButton`: a push button inside a toolbar.
+fn make_tool_button(c: &Make, e: &mut Entry) -> Result<()> {
+    make_button(c, e)
+}
+
+/// `Kind::ToolCheck`: a push-on push-off button inside a toolbar, pressed while it is on.
+fn make_tool_check(c: &Make, e: &mut Entry) -> Result<()> {
+    make_button(c, e)?;
+    vm!(e.obj, "setButtonType:", usize: 1);
+    Ok(())
+}
+
+/// The items of toolbar `id`, in creation order.
+fn tool_items(id: WidgetId) -> Vec<Entry> {
+    st(|s| {
+        s.ents
+            .values()
+            .filter(|e| {
+                e.owner == Some(id) && matches!(e.kind, Kind::ToolButton | Kind::ToolCheck)
+            })
+            .copied()
+            .collect()
+    })
+}
+
+/// The natural size of a toolbar item's button.
+fn item_size(obj: Id) -> Size {
+    if responds(obj, "fittingSize") {
+        let f = send!(NSSize, obj, "fittingSize");
+        Size::new((f.w.ceil() as i32).max(48), (f.h.ceil() as i32).max(24))
+    } else {
+        let c = cell_size(obj);
+        Size::new((c.w + 16).max(48), (c.h + 4).max(24))
+    }
+}
+
+/// Place the visible items of toolbar `id` left to right at their natural widths, centred in a
+/// bar `bar_h` points high.
+fn layout_toolbar(id: WidgetId, bar_h: i32) {
+    let mut x = TOOLBAR_MARGIN;
+    for item in tool_items(id) {
+        if bm!(item.obj, "isHidden") {
+            continue;
+        }
+        let s = item_size(item.obj);
+        let y = ((bar_h - s.h) / 2).max(0);
+        vm!(item.obj, "setFrame:", NSRect: rect_from(Rect { x, y, w: s.w, h: s.h }));
+        x += s.w + TOOLBAR_GAP;
+    }
+}
+
+/// After an item's text or visibility changed, lay out the toolbar it belongs to again.
+fn relayout_toolbar_of(item: &Entry) {
+    let Some(owner) = item.owner else {
+        return;
+    };
+    let Some(bar) = ent(owner) else {
+        return;
+    };
+    if bar.kind == Kind::ToolBar {
+        layout_toolbar(owner, rect_of!(bar.obj, "frame").h as i32);
+    }
+}
+
 /// `Kind::TextArea`: create the native object(s) into `e`.
 fn make_text_area(c: &Make, e: &mut Entry) -> Result<()> {
     let Make { target, .. } = *c;
@@ -3141,7 +3242,7 @@ fn prop_placeholder(e: &Entry, t: &str) {
 fn prop_checked(e: &Entry, c: bool) {
     if matches!(
         e.kind,
-        Kind::CheckBox | Kind::RadioButton | Kind::CheckMenuItem
+        Kind::CheckBox | Kind::RadioButton | Kind::CheckMenuItem | Kind::ToolCheck
     ) {
         vm!(e.obj, "setState:", isize: c as isize);
     }
