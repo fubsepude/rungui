@@ -65,6 +65,20 @@ fn clicks_and_toggles_reach_the_handlers() {
 }
 
 #[test]
+fn presses_and_releases_reach_the_press_handler() {
+    init();
+    let win = Window::new("w");
+    let bar = ToolBar::new(win);
+    let rewind = ToolButton::new(bar, "Rewind");
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    rewind.on_press(move |down| s.borrow_mut().push(down));
+    mock::user(rewind.id(), Event::Pressed(true));
+    mock::user(rewind.id(), Event::Pressed(false));
+    assert_eq!(*seen.borrow(), vec![true, false]);
+}
+
+#[test]
 fn text_and_enabled_reach_the_backend_and_the_bar_has_width() {
     init();
     let win = Window::new("w");

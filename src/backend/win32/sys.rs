@@ -1090,3 +1090,16 @@ pub const TB_AUTOSIZE: u32 = 0x0421;
 pub const TB_SETBUTTONINFOW: u32 = 0x0440;
 pub const TB_ADDBUTTONSW: u32 = 0x0444;
 pub const TB_GETMAXSIZE: u32 = 0x0453;
+pub const TB_GETBUTTON: u32 = 0x0417;
+pub const TB_HITTEST: u32 = 0x045E;
+pub const TBN_GETINFOTIPW: i32 = -719;
+
+/// `NMTBGETINFOTIPW`: the toolbar asks for the tooltip text of item `iItem` (its command id).
+#[repr(C)]
+pub struct NMTBGETINFOTIPW {
+    pub hdr: NMHDR,
+    pub pszText: *mut u16,
+    pub cchTextMax: i32,
+    pub iItem: i32,
+    pub lParam: isize,
+}

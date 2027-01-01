@@ -433,6 +433,10 @@ pub enum Event {
     Text(String),
     /// A check box, radio button or check item changed state.
     Toggled(bool),
+    /// A toolbar push item was pressed (`true`) or released (`false`) with the mouse. Only the
+    /// Windows and GTK backends send it; macOS seeks from the button itself.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Pressed(bool),
     /// A selection changed (`None` = cleared).
     Selected(Option<usize>),
     /// A slider or spin box has a new value.

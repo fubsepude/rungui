@@ -257,6 +257,12 @@ unsafe extern "C" fn h_tool_toggled(w: P, d: P) {
     let on = unsafe { gtk_toggle_tool_button_get_active(w) } != 0;
     emit(wid(d), Event::Toggled(on));
 }
+unsafe extern "C" fn h_tool_pressed(_w: P, d: P) {
+    emit(wid(d), Event::Pressed(true));
+}
+unsafe extern "C" fn h_tool_released(_w: P, d: P) {
+    emit(wid(d), Event::Pressed(false));
+}
 unsafe extern "C" fn h_entry_changed(w: P, d: P) {
     let t = unsafe { from_c(gtk_entry_get_text(w)) };
     emit(wid(d), Event::Text(t));
@@ -2812,6 +2818,12 @@ unsafe fn build_tool_item(id: WidgetId, kind: Kind, pw: Option<W>, w: &mut W) {
         } else {
             let i = gtk_tool_button_new(NULL, std::ptr::null());
             connect(i, b"clicked\0", h_clicked as *const (), id);
+            // the press is reported by the button inside the item: the item has no press signal
+            let inner = gtk_bin_get_child(i);
+            if !inner.is_null() {
+                connect(inner, b"pressed\0", h_tool_pressed as *const (), id);
+                connect(inner, b"released\0", h_tool_released as *const (), id);
+            }
             i
         };
         gtk_toolbar_insert(pw.map_or(NULL, |p| p.inner), item, -1);

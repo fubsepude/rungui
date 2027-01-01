@@ -29,6 +29,15 @@ impl ToolButton {
     pub fn on_click(&self, mut f: impl FnMut() + 'static) {
         on(self.id(), Ev::Click, move |_| f())
     }
+    /// Run `f` with `true` when the mouse presses the item and `false` when it lets go, so a
+    /// hold can repeat an action. Keyboard activation only fires [`ToolButton::on_click`].
+    pub fn on_press(&self, mut f: impl FnMut(bool) + 'static) {
+        on(self.id(), Ev::Pressed, move |e| {
+            if let Event::Pressed(down) = e {
+                f(*down)
+            }
+        })
+    }
 }
 
 impl ToolCheck {

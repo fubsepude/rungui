@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 mod sys;
 use sys::*;
@@ -2515,6 +2515,71 @@ fn fire_menu_cmd(cmd: u16) {
     }
 }
 
+/// Command id of the toolbar push item the mouse is holding, 0 for none.
+static TOOL_PRESSED: AtomicU32 = AtomicU32::new(0);
+
+/// Press and release of a toolbar item. The toolbar draws its items without windows, so the item
+/// under the pointer is found with a hit test.
+fn on_tool_mouse(bar: HWND, m: u32, l: LPARAM) {
+    if m == WM_LBUTTONUP {
+        let cmd = TOOL_PRESSED.swap(0, Ordering::Relaxed) as u16;
+        if let Some(mid) = st(|s| s.by_cmd.get(&cmd).copied()).flatten() {
+            emit(mid, Event::Pressed(false));
+        }
+        return;
+    }
+    let point = POINT {
+        x: loword(l as usize) as i16 as i32,
+        y: hiword(l as usize) as i16 as i32,
+    };
+    let index = send(bar, TB_HITTEST, 0, &point as *const POINT as isize);
+    if index < 0 {
+        return;
+    }
+    let mut button = unsafe { std::mem::zeroed::<TBBUTTON>() };
+    if send(
+        bar,
+        TB_GETBUTTON,
+        index as usize,
+        &mut button as *mut TBBUTTON as isize,
+    ) == 0
+    {
+        return;
+    }
+    let cmd = button.idCommand as u16;
+    let Some(mid) = st(|s| s.by_cmd.get(&cmd).copied()).flatten() else {
+        return;
+    };
+    if get(mid, |x| x.kind) != Some(Kind::ToolButton) {
+        return;
+    }
+    TOOL_PRESSED.store(cmd as u32, Ordering::Relaxed);
+    emit(mid, Event::Pressed(true));
+}
+
+/// `TBN_GETINFOTIPW`: fill in the tooltip text of the toolbar item named by `iItem`.
+fn on_tool_tip(l: LPARAM) {
+    let info = unsafe { &mut *(l as *mut NMTBGETINFOTIPW) };
+    let Some(mid) = st(|s| s.by_cmd.get(&(info.iItem as u16)).copied()).flatten() else {
+        return;
+    };
+    let text: Vec<u16> = get(mid, |x| x.tip.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .take_while(|c| *c != 0)
+        .collect();
+    let max = info.cchTextMax.max(0) as usize;
+    if max == 0 || info.pszText.is_null() {
+        return;
+    }
+    let n = text.len().min(max - 1);
+    unsafe {
+        let out = std::slice::from_raw_parts_mut(info.pszText, max);
+        out[..n].copy_from_slice(&text[..n]);
+        out[n] = 0;
+    }
+}
+
 /// Whether command id `cmd` belongs to a toolbar item.
 fn is_tool_cmd(cmd: u16) -> bool {
     st(|s| {
@@ -2590,6 +2655,9 @@ fn set_tool_item(id: WidgetId, prop: &Prop) {
         return;
     };
     match prop {
+        Prop::Tooltip(t) => {
+            with_w(id, |w| w.tip = wide(t));
+        }
         Prop::Text(t) => {
             let mut text = wide(t);
             let info = TBBUTTONINFOW {
@@ -2640,6 +2708,10 @@ fn on_notify(l: LPARAM) -> Option<LRESULT> {
     let cid = id_of(hdr.hwndFrom)?;
     let kind = get(cid, |x| x.kind)?;
     match kind {
+        Kind::ToolBar if code == TBN_GETINFOTIPW => {
+            on_tool_tip(l);
+            Some(0)
+        }
         Kind::Tabs if code == TCN_SELCHANGE && !muted() => {
             on_tab_changed(cid, hdr.hwndFrom);
             Some(0)
@@ -4794,6 +4866,12 @@ fn canvas_msg(h: HWND, m: u32, _w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         WM_PAINT => {
             let cmds = get(id, |x| x.canvas_cmds.clone()).unwrap_or_default();
             unsafe { paint_canvas(h, dpi, &cmds) };
+            Some(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONUP
+            if !muted() && id_of(h).and_then(|i| get(i, |x| x.kind)) == Some(Kind::ToolBar) =>
+        {
+            on_tool_mouse(h, m, l);
             Some(0)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN if !muted() => {
