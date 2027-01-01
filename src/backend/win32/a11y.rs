@@ -135,11 +135,14 @@ impl Props {
     }
 }
 
+/// An annotated element: a window and its child id (0 for the window itself).
+type Slot = (HWND, u32);
+
 thread_local! {
     /// `IAccPropServices`, created lazily (0 = not yet / unavailable).
     static SERVICE: Cell<usize> = const { Cell::new(0) };
     /// What has been annotated so far, per window and HWND.
-    static APPLIED: RefCell<HashMap<WidgetId, HashMap<HWND, Props>>> = RefCell::new(HashMap::new());
+    static APPLIED: RefCell<HashMap<WidgetId, HashMap<Slot, Props>>> = RefCell::new(HashMap::new());
 }
 
 fn service() -> Obj {
@@ -262,20 +265,20 @@ fn desired(window: WidgetId) -> Vec<(WidgetId, HWND, Props)> {
     out
 }
 
-unsafe fn set_str(svc: Obj, hwnd: HWND, prop: GUID, v: &str) {
+unsafe fn set_str(svc: Obj, slot: Slot, prop: GUID, v: &str) {
     let w = wide(v);
     unsafe {
         vt::<SetHwndPropStr>(svc, APS_SET_HWND_PROP_STR)(
             svc,
-            hwnd,
+            slot.0,
             OBJID_CLIENT as u32,
-            CHILDID_SELF,
+            slot.1,
             prop,
             w.as_ptr(),
         );
     }
 }
-unsafe fn set_i4(svc: Obj, hwnd: HWND, prop: GUID, v: i32) {
+unsafe fn set_i4(svc: Obj, slot: Slot, prop: GUID, v: i32) {
     let var = Variant {
         vt: VT_I4,
         _pad: [0; 3],
@@ -284,21 +287,21 @@ unsafe fn set_i4(svc: Obj, hwnd: HWND, prop: GUID, v: i32) {
     unsafe {
         vt::<SetHwndProp>(svc, APS_SET_HWND_PROP)(
             svc,
-            hwnd,
+            slot.0,
             OBJID_CLIENT as u32,
-            CHILDID_SELF,
+            slot.1,
             prop,
             var,
         );
     }
 }
-unsafe fn clear(svc: Obj, hwnd: HWND, prop: GUID) {
+unsafe fn clear(svc: Obj, slot: Slot, prop: GUID) {
     unsafe {
         vt::<ClearHwndProps>(svc, APS_CLEAR_HWND_PROPS)(
             svc,
-            hwnd,
+            slot.0,
             OBJID_CLIENT as u32,
-            CHILDID_SELF,
+            slot.1,
             &prop,
             1,
         );
@@ -307,7 +310,7 @@ unsafe fn clear(svc: Obj, hwnd: HWND, prop: GUID) {
 
 struct SyncCtx {
     svc: Obj,
-    hwnd: HWND,
+    slot: Slot,
     notify: bool,
 }
 
@@ -326,47 +329,83 @@ impl SyncCtx {
         unsafe {
             match new {
                 Some(v) => apply(v),
-                None => clear(self.svc, self.hwnd, prop),
+                None => clear(self.svc, self.slot, prop),
             }
             if self.notify && ev != 0 {
-                NotifyWinEvent(ev, self.hwnd, OBJID_CLIENT, CHILDID_SELF as i32);
+                NotifyWinEvent(ev, self.slot.0, OBJID_CLIENT, self.slot.1 as i32);
             }
         }
     }
 }
 
 /// Bring one HWND's annotations from `old` to `new`; `notify` raises the matching WinEvents.
-unsafe fn sync(svc: Obj, hwnd: HWND, old: &Props, new: &Props, notify: bool) {
-    let cx = SyncCtx { svc, hwnd, notify };
+unsafe fn sync(svc: Obj, slot: Slot, old: &Props, new: &Props, notify: bool) {
+    let cx = SyncCtx { svc, slot, notify };
     unsafe {
         cx.field(PROP_NAME, EVENT_OBJECT_NAMECHANGE, &old.name, &new.name, |v| {
-            set_str(svc, hwnd, PROP_NAME, v)
+            set_str(svc, slot, PROP_NAME, v)
         });
         cx.field(
             PROP_DESCRIPTION,
             EVENT_OBJECT_DESCRIPTIONCHANGE,
             &old.desc,
             &new.desc,
-            |v| set_str(svc, hwnd, PROP_DESCRIPTION, v),
+            |v| set_str(svc, slot, PROP_DESCRIPTION, v),
         );
         cx.field(
             PROP_VALUE,
             EVENT_OBJECT_VALUECHANGE,
             &old.value,
             &new.value,
-            |v| set_str(svc, hwnd, PROP_VALUE, v),
+            |v| set_str(svc, slot, PROP_VALUE, v),
         );
         cx.field(PROP_ROLE, 0, &old.role, &new.role, |v| {
-            set_i4(svc, hwnd, PROP_ROLE, *v)
+            set_i4(svc, slot, PROP_ROLE, *v)
         });
         cx.field(
             PROP_STATE,
             EVENT_OBJECT_STATECHANGE,
             &old.state,
             &new.state,
-            |v| set_i4(svc, hwnd, PROP_STATE, *v),
+            |v| set_i4(svc, slot, PROP_STATE, *v),
         );
     }
+}
+
+/// Descriptions of toolbar items. The toolbar draws its buttons without windows, so each one is
+/// annotated on the toolbar's HWND under its child id: its 1-based position in the bar.
+fn tool_items(window: WidgetId) -> Vec<(WidgetId, Slot, Props)> {
+    let Some(nodes) = crate::a11y::resolve(window) else {
+        return vec![];
+    };
+    nodes
+        .into_iter()
+        .filter(|n| matches!(n.kind, Kind::ToolButton | Kind::ToolCheck))
+        .filter_map(|n| {
+            let desc = n.description.clone()?;
+            let slot = tool_slot(n.id)?;
+            Some((
+                n.id,
+                slot,
+                Props {
+                    desc: Some(desc),
+                    ..Props::default()
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The toolbar HWND and child id of toolbar item `id`.
+fn tool_slot(id: WidgetId) -> Option<Slot> {
+    let parent = get(id, |w| w.parent).flatten()?;
+    let bar = get(parent, |w| w.hwnd)?;
+    if bar == 0 {
+        return None;
+    }
+    let index =
+        core::with(|r| r.nodes.get(&parent)?.children.iter().position(|c| *c == id)).flatten()?;
+    Some((bar, index as u32 + 1))
 }
 
 /// Make the annotations of every native HWND in `window` match the core's current model.
@@ -376,21 +415,24 @@ pub(super) fn apply(window: WidgetId) {
     if svc.is_null() {
         return;
     }
-    let mut want_by_hwnd: HashMap<HWND, Props> = HashMap::new();
+    let mut want_by_slot: HashMap<Slot, Props> = HashMap::new();
     for (_, h, p) in want {
-        want_by_hwnd.insert(h, p);
+        want_by_slot.insert((h, CHILDID_SELF), p);
+    }
+    for (_, slot, p) in tool_items(window) {
+        want_by_slot.insert(slot, p);
     }
     let mut applied = APPLIED
         .with(|a| a.borrow_mut().remove(&window))
         .unwrap_or_default();
     let none = Props::default();
     for (h, old) in applied.iter() {
-        if !want_by_hwnd.contains_key(h) {
+        if !want_by_slot.contains_key(h) {
             unsafe { sync(svc, *h, old, &none, false) };
         }
     }
-    applied.retain(|h, _| want_by_hwnd.contains_key(h));
-    for (h, new) in want_by_hwnd {
+    applied.retain(|h, _| want_by_slot.contains_key(h));
+    for (h, new) in want_by_slot {
         let seen = applied.contains_key(&h);
         let old = applied.get(&h).cloned().unwrap_or_default();
         unsafe { sync(svc, h, &old, &new, seen) };
@@ -402,14 +444,15 @@ pub(super) fn apply(window: WidgetId) {
 /// Remove the annotations of `hwnds` (call before the windows are destroyed).
 pub(super) fn forget(window: WidgetId, hwnds: &[HWND]) {
     let svc = SERVICE.with(|s| s.get()) as Obj;
-    let removed: Vec<(HWND, Props)> = APPLIED.with(|a| {
+    let removed: Vec<(Slot, Props)> = APPLIED.with(|a| {
         let mut a = a.borrow_mut();
         let Some(m) = a.get_mut(&window) else {
             return vec![];
         };
-        hwnds
-            .iter()
-            .filter_map(|h| m.remove(h).map(|old| (*h, old)))
+        let slots: Vec<Slot> = m.keys().filter(|s| hwnds.contains(&s.0)).copied().collect();
+        slots
+            .into_iter()
+            .filter_map(|s| m.remove(&s).map(|old| (s, old)))
             .collect()
     });
     if !svc.is_null() {
@@ -436,19 +479,28 @@ pub(super) fn forget_window(window: WidgetId) {
 /// The HWND of a widget was replaced: move its annotations to the new one.
 pub(super) fn rehome(window: WidgetId, old: HWND, new: HWND) {
     let svc = SERVICE.with(|s| s.get()) as Obj;
-    let moved = APPLIED.with(|a| {
+    let moved: Vec<(Slot, Slot, Props)> = APPLIED.with(|a| {
         let mut a = a.borrow_mut();
-        let m = a.get_mut(&window)?;
-        let p = m.remove(&old)?;
-        m.insert(new, p.clone());
-        Some(p)
+        let Some(m) = a.get_mut(&window) else {
+            return vec![];
+        };
+        let slots: Vec<Slot> = m.keys().filter(|s| s.0 == old).copied().collect();
+        slots
+            .into_iter()
+            .filter_map(|s| {
+                let p = m.remove(&s)?;
+                let to = (new, s.1);
+                m.insert(to, p.clone());
+                Some((s, to, p))
+            })
+            .collect()
     });
-    if let Some(p) = moved {
-        if !svc.is_null() {
-            let none = Props::default();
+    if !svc.is_null() {
+        let none = Props::default();
+        for (from, to, p) in moved {
             unsafe {
-                sync(svc, old, &p, &none, false);
-                sync(svc, new, &none, &p, false);
+                sync(svc, from, &p, &none, false);
+                sync(svc, to, &none, &p, false);
             }
         }
     }
